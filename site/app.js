@@ -249,7 +249,8 @@ const feed = (g, st) => Object.fromEntries(man.graphs[g].inputs.map(n => [n, st[
 
 // ---------- viewer ----------
 const viewer = $3Dmol.createViewer("viewer", { backgroundColor: "white" });
-let firstView = true, resPlddt = null;
+let firstView = true, resPlddt = null, viewPl = null;
+const snaps = [];   // one entry per update: the structure and per-residue pLDDT shown by the timeline
 function pdbOf(x, idx) {
   const L = [];
   for (let k = 0; k < x.length / 3; k++) {
@@ -259,12 +260,13 @@ function pdbOf(x, idx) {
   }
   return L.join("\n") + "\nEND\n";
 }
-function show(x) {
+function show(x, pl = resPlddt) {
+  viewPl = pl;
   viewer.removeAllModels();
   const ov = $("overlay").value;
   if (ov !== "none") viewer.addModel(ov === "exp" ? pdbOf(gtInRefFrame, gtIdx) : pdbOf(ref), "pdb").setStyle({}, { cartoon: { color: "#c9c9c9", opacity: 0.6 } });
   $("lg-ov").style.display = ov === "none" ? "none" : ""; $("lg-ov-t").textContent = ov === "exp" ? "experimental structure" : "PyTorch Nucleo";
-  const colorfunc = a => (resPlddt ? rampCss((resPlddt[a.resi - 1] - 50) / 50) : "#1d6b62");
+  const colorfunc = a => (viewPl ? rampCss((viewPl[a.resi - 1] - 50) / 50) : "#1d6b62");
   viewer.addModel(pdbOf(x), "pdb").setStyle({}, { cartoon: { colorfunc }, stick: { radius: 0.13, colorfunc } });
   if (firstView) { viewer.zoomTo(); firstView = false; }
   viewer.render();
@@ -275,7 +277,7 @@ show(ref);
 const S = { recycles: 0, steps: START_STEPS, s: null, z: null, T: null, x: null, aligned: null, dz: [], hist: [], traj: [] };
 function resetState() {
   Object.assign(S, { recycles: 0, steps: START_STEPS, s: F(new Float32Array(N * 384), [N, 384]), z: F(new Float32Array(N * N * 128), [N, N, 128]), T: null, x: null, aligned: null, dz: [], hist: [], traj: [] });
-  resPlddt = null;
+  resPlddt = null; snaps.length = 0;
 }
 resetState();
 
@@ -350,6 +352,23 @@ async function confidence() {
   return { dt, plddt: mean, rmsd: sp.rmsd, ...scoreVsExperiment(S.x) };
 }
 
+// Timeline under the 3D view: step back through the structure after each update.
+function viewSnap(i) {
+  const n = snaps.length; $("tl").style.display = n ? "" : "none";
+  if (!n) return;
+  i = Math.max(0, Math.min(n - 1, i));
+  const sl = $("tl-range"); sl.max = n; sl.value = i + 1; sl.disabled = n < 2 || busy;
+  $("tl-prev").disabled = busy || i === 0; $("tl-next").disabled = busy || i === n - 1;
+  const h = S.hist[i];
+  $("tl-lab").textContent = `update ${i + 1} of ${n} · ${h.action} · pLDDT ${h.plddt.toFixed(1)} · TM ${h.tm.toFixed(2)} · lDDT ${h.lddt.toFixed(2)}`;
+  $("v-ttl").textContent = `Structure · ${h.recycles} recycle${h.recycles > 1 ? "s" : ""}, ${h.steps} steps · coloured by pLDDT`;
+  show(snaps[i].x, snaps[i].pl);
+}
+const tlAt = () => +$("tl-range").value - 1;
+$("tl-range").oninput = () => viewSnap(tlAt());
+$("tl-prev").onclick = () => viewSnap(tlAt() - 1);
+$("tl-next").onclick = () => viewSnap(tlAt() + 1);
+
 function renderHistory() {
   $("hist").tBodies[0].innerHTML = S.hist.map((h, i) => `<tr><td>${i + 1}</td><td>${h.action}</td><td>${h.recycles}</td><td>${h.steps}</td><td>${h.plddt.toFixed(1)}</td><td>${h.tm.toFixed(3)}</td><td>${h.lddt.toFixed(3)}</td><td>${h.rmsd.toFixed(2)}</td><td>${h.time.toFixed(1)}</td></tr>`).join("");
   const lab = (h, i, v) => `#${i + 1} ${h.action} (${h.recycles} rec, ${h.steps} steps): ${v}`;
@@ -370,25 +389,26 @@ function setButtons() {
   $("b-step").disabled = busy || failed || S.recycles === 0; $("b-reset").disabled = busy || failed || S.recycles === 0;
 }
 async function update(action) {
-  if (busy) return; busy = true; setButtons();
+  if (busy) return; busy = true; setButtons(); if (snaps.length) viewSnap(snaps.length - 1);
   try {
     const t0 = now(); let tT = 0;
     if (action === "trunkonly") { await trunkOnce(); busy = false; setButtons(); return; }
     if (action !== "steps") tT = await trunkOnce(); else S.steps += STEP_INC;
     const tD = await diffuse(), c = await confidence();
     S.hist.push({ action: action === "run" ? "run" : action === "recycle" ? "+1 recycle" : `+${STEP_INC} steps`, recycles: S.recycles, steps: S.steps, plddt: c.plddt, rmsd: c.rmsd, tm: c.tm, lddt: c.lddt, time: now() - t0, split: `trunk ${tT.toFixed(1)} · diffusion ${tD.toFixed(1)} · confidence ${c.dt.toFixed(1)}` });
+    snaps.push({ x: S.aligned, pl: resPlddt });
     renderHistory(); status(`Done: ${S.recycles} recycle${S.recycles > 1 ? "s" : ""}, ${S.steps} diffusion steps.`, 1);
   } catch (e) {
     console.error(e); window.APP_ERROR = String(e && e.stack || e); failed = true;
     status("Error: " + String(e && e.message || e).split("\n")[0].slice(0, 300) + " Reload the page to start again" + (EP === "webgpu" ? ", or add ?ep=wasm to the address to run on the CPU." : "."));
   }
-  busy = false; setButtons();
+  busy = false; setButtons(); viewSnap(snaps.length - 1);
 }
 $("b-run").onclick = () => update("run");
 $("b-rec").onclick = () => update("recycle");
 $("b-step").onclick = () => update("steps");
-$("b-reset").onclick = () => { resetState(); firstView = true; show(ref); renderHistory(); ["tm-trunk", "tm-diff", "tm-conf"].forEach(i => { $(i).textContent = ""; }); ["trunk", "diffusion", "confidence"].forEach(g => renderIO(g)); lineChart($("ch-dz"), []); lineChart($("ch-traj"), []); status("Reset. Ready."); setButtons(); };
-$("overlay").onchange = () => show(S.aligned || ref);
+$("b-reset").onclick = () => { resetState(); firstView = true; show(ref); viewSnap(0); renderHistory(); ["tm-trunk", "tm-diff", "tm-conf"].forEach(i => { $(i).textContent = ""; }); ["trunk", "diffusion", "confidence"].forEach(g => renderIO(g)); lineChart($("ch-dz"), []); lineChart($("ch-traj"), []); status("Reset. Ready."); setButtons(); };
+$("overlay").onchange = () => (snaps.length && !busy ? viewSnap(tlAt()) : show(S.aligned || ref));
 $("b-run").textContent = `Run (1 recycle, ${START_STEPS} steps)`;
 ["ch-dz", "ch-traj", "ch-plddt", "ch-rmsd"].forEach(i => lineChart($(i), []));
 renderHistory();
