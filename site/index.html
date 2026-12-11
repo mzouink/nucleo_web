@@ -22,8 +22,8 @@ nav { max-width: 1180px; margin: 0 auto; min-height: 52px; padding: 8px 28px; di
 .env { font: 12px var(--font-mono); color: var(--muted); text-align: right; }
 .env { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
 .wlab { display: inline-flex; align-items: center; gap: 6px; }
-#wsel { font: 12px var(--font-mono); color: var(--ink); background: #fff; border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 6px; cursor: pointer; }
-#wsel:hover { border-color: var(--ink); }
+#wsel, #tsel { font: 12px var(--font-mono); color: var(--ink); background: #fff; border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 6px; cursor: pointer; }
+#wsel:hover, #tsel:hover { border-color: var(--ink); }
 main { max-width: 1180px; margin: 0 auto; padding: 22px 28px 60px; }
 h1 { font-size: 26px; letter-spacing: -0.03em; margin: 6px 0 4px; }
 .lead { color: var(--muted); margin: 0 0 14px; max-width: 860px; }
@@ -64,12 +64,14 @@ svg.chart { display: block; overflow: visible; } svg.chart text { font: 10.5px v
 #strip { display: block; border: 1px solid var(--line); }
 table.hist { border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; } table.hist th, table.hist td { padding: 4px 12px 4px 0; text-align: right; border-bottom: 1px solid var(--line); } table.hist th { font-weight: 600; color: var(--muted); font-size: 11.5px; } table.hist td:nth-child(2), table.hist th:nth-child(2) { text-align: left; }
 #tip { position: fixed; pointer-events: none; background: var(--ink); color: #fff; font: 11.5px var(--font-mono); padding: 4px 7px; border-radius: 4px; display: none; z-index: 50; white-space: nowrap; }
+#warn { border: 1px solid #d9a441; background: #fdf6e3; color: #5c4306; border-radius: var(--radius); padding: 10px 14px; margin: 0 0 14px; font-size: 13.5px; line-height: 1.45; } #warn a { color: inherit; }
 .note { font-size: 12px; color: var(--muted); max-width: 900px; }
 @media (max-width: 900px) { .body { grid-template-columns: 1fr; } .io { border-right: 0; border-bottom: 1px solid var(--line); } .tiles { grid-template-columns: repeat(2, 1fr); } #viewer { width: 100%; } }
 </style>
 </head>
 <body>
 <header><nav><div class="brand"><span>Nucleo</span> in the browser</div><div class="env"><span id="env">starting…</span>
+  <label class="wlab">target <select id="tsel" title="Which RNA to fold. Changing it reloads the page."></select></label>
   <label class="wlab">weights <select id="wsel" title="Which copy of the weights to download. Changing it reloads the page.">
     <option value="q6">6-bit · 141 MB</option>
     <option value="q8">8-bit · 190 MB</option>
@@ -79,6 +81,7 @@ table.hist { border-collapse: collapse; font-size: 12.5px; font-variant-numeric:
 <main>
   <h1>RNA structure prediction, running in this page</h1>
   <p class="lead">Nucleo's three stages run here as ONNX graphs with onnxruntime-web: no server takes part in the prediction. Add trunk recycles and diffusion steps one click at a time and watch the scores and the fold change.</p>
+  <div id="warn" role="alert" style="display:none"><b>This page is not made for phones.</b> Running the model needs about 4 GB of memory, more than a phone browser allows, so nothing is computed here. Below is a run computed beforehand on a desktop: Run, then 4 × "+1 trunk recycle", then 5 × "+10 diffusion steps". Use the timeline under the structure to step through it, and open the page on a laptop or desktop to run the model yourself. <a href="?demo=0">Try to run it here anyway</a> (the tab will probably close).</div>
   <div class="seq" id="seq"></div>
 
   <div class="controls">

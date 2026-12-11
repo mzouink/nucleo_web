@@ -4,6 +4,9 @@ const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
 const now = () => performance.now() / 1000;
 const MODEL_BASE = Q.get("models") || "https://huggingface.co/zouinkhim/nucleo-onnx-web/resolve/main/";  // ?models=models/ loads the local copies
+// Phones cannot hold the model (about 4 GB while loading), so they get a run computed beforehand instead. ?demo=1 / ?demo=0 forces either way.
+const PHONE = !!navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const DEMO = Q.get("demo") === "1" || (PHONE && Q.get("demo") !== "0");
 const START_STEPS = +(Q.get("steps") || 10), STEP_INC = 10;
 const STATE_NAMES = new Set(["s_prev", "z_prev", "x_noisy", "t_hat", "s_inputs", "s", "z", "pair_z", "p_lm", "c_l", "x_pred", "x_denoised", "atom_plddt", "pae", "pde"]);
 
@@ -121,7 +124,7 @@ function superpose(x, ref, idx) {
 }
 
 // ---------- backend ----------
-let EP = Q.get("ep"), adapterDesc = "";
+let EP = DEMO ? "wasm" : Q.get("ep"), adapterDesc = "";
 if (!EP || EP === "webgpu") {
   let ad = null;
   try { ad = navigator.gpu ? await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }) : null; } catch (e) { ad = null; }
@@ -131,16 +134,24 @@ if (!EP || EP === "webgpu") {
 }
 const FP = EP === "wasm" ? "32" : (Q.get("fp") || "32");
 // Weights: q6 / q8 = small download (6- or 8-bit integers, rebuilt to fp32 here); full = the fp32 (or ?fp=16) ONNX files.
-const W = Q.get("w") || (Q.get("fp") ? "full" : "q6");
+const TARGETS = await (await fetch("targets/index.json")).json();
+const T = TARGETS.some(t => t.id === Q.get("t")) ? Q.get("t") : "9EBP", TDIR = `targets/${T}/`;
+// the unquantised graphs exist for 9EBP only; every target shares the quantised weight files
+const W = Q.get("w") || (Q.get("fp") && T === "9EBP" ? "full" : "q6");
 const ort = await import(EP === "webgpu" ? "./vendor/ort/ort.webgpu.min.mjs" : "./vendor/ort/ort.min.mjs");
 ort.env.wasm.wasmPaths = new URL("./vendor/ort/", location.href).href;
 ort.env.wasm.numThreads = crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 4, 16) : 1;
-$("env").textContent = EP === "webgpu" ? `WebGPU (${adapterDesc || "GPU"})` : `WebAssembly CPU · ${ort.env.wasm.numThreads} thread${ort.env.wasm.numThreads > 1 ? "s" : ""}`;
+$("env").textContent = DEMO ? "pre-computed run" : EP === "webgpu" ? `WebGPU (${adapterDesc || "GPU"})` : `WebAssembly CPU · ${ort.env.wasm.numThreads} thread${ort.env.wasm.numThreads > 1 ? "s" : ""}`;
 {
   // weights menu: reflects the copy in use; choosing another reloads the page with it
   const sel = $("wsel"), cur = W === "full" ? "fp" + FP : W;
   if (EP !== "webgpu") sel.querySelector('option[value="fp16"]').disabled = true;
-  sel.value = cur;
+  if (T !== "9EBP") for (const v of ["fp16", "fp32"]) sel.querySelector(`option[value="${v}"]`).disabled = true;
+  const ts = $("tsel");
+  ts.innerHTML = TARGETS.map(t => `<option value="${t.id}">${t.id.replace("mono", "")} · ${t.nt} nt${t.chains > 1 ? ` · ${t.chains} chains` : ""}</option>`).join("");
+  ts.value = T;
+  ts.onchange = () => { const u = new URL(location.href); u.searchParams.delete("auto"); u.searchParams.delete("fp"); if (ts.value === "9EBP") u.searchParams.delete("t"); else u.searchParams.set("t", ts.value); location.href = u.href; };
+  sel.value = cur; sel.disabled = DEMO;
   sel.onchange = () => {
     const u = new URL(location.href), v = sel.value;
     u.searchParams.delete("w"); u.searchParams.delete("fp"); u.searchParams.delete("auto");
@@ -150,7 +161,7 @@ $("env").textContent = EP === "webgpu" ? `WebGPU (${adapterDesc || "GPU"})` : `W
 }
 
 async function fetchModel(name, onProgress) {
-  const url = new URL(MODEL_BASE + name, location.href).href;
+  const url = new URL(name.startsWith("targets/") ? name : MODEL_BASE + name, location.href).href;
   let cache = null;
   try { caches.delete("nucleo-web-v1"); cache = await caches.open("nucleo-web-v2");  // bump the name when the model files change
     const hit = await cache.match(url); if (hit) { onProgress(1, true); return new Uint8Array(await hit.arrayBuffer()); } } catch (e) { cache = null; }
@@ -164,9 +175,11 @@ async function fetchModel(name, onProgress) {
 }
 
 // ---------- load ----------
-const man = await (await fetch("features.json")).json();
-const target = await (await fetch("target.json")).json();
-const fbuf = await (await fetch("features.bin")).arrayBuffer();
+const man = await (await fetch(TDIR + "features.json")).json();
+const target = await (await fetch(TDIR + "target.json")).json();
+const gunzip = async u8 => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+const fbuf = (await gunzip(new Uint8Array(await (await fetch(TDIR + "features.bin.gz")).arrayBuffer()))).buffer;
+const seqFlat = target.sequence.replace(/\//g, "");
 const TA = { float32: Float32Array, int64: BigInt64Array, bool: Uint8Array };
 const feats = {};
 for (const [k, m] of Object.entries(man.features)) feats[k] = new ort.Tensor(m.dtype, new TA[m.dtype](fbuf.slice(m.offset, m.offset + m.nbytes)), m.shape);
@@ -180,7 +193,8 @@ $("seq").textContent = `${target.name} · ${N} nt · ${A} atoms\n${target.sequen
 $("seq").style.whiteSpace = "pre-wrap";
 $("t-plddt-s").textContent = `PyTorch Nucleo ${target.ref_plddt}`;
 // experimental structure: gt[k] pairs with model atom gtIdx[k]
-const gtIdx = target.gt_idx, gt = Float32Array.from(target.gt_coords), gtPairs = lddtPairs(gt, target.gt_res);
+// (gt_perms: the other ways to assign identical chains; the best-scoring assignment is used)
+const gtIdx = target.gt_idx, gt = Float32Array.from(target.gt_coords), gtPairs = lddtPairs(gt, target.gt_res), gtAssign = [gtIdx, ...(target.gt_perms || [])];
 const gtC1 = gtIdx.map((i, k) => (target.atoms[i][0] === "C1'" ? k : -1)).filter(k => k >= 0);
 const pick = (X, ks) => { const o = new Float32Array(3 * ks.length); ks.forEach((k, j) => o.set(X.subarray(3 * k, 3 * k + 3), 3 * j)); return o; };
 const gtC1xyz = pick(gt, gtC1);
@@ -188,7 +202,11 @@ const onGt = x => pick(x, gtIdx);   // model coordinates in the experimental str
 const all = n => Array.from({ length: n }, (_, i) => i);
 // the experimental structure placed on the PyTorch reference (C1' fit), so every structure is drawn in one frame
 const gtInRefFrame = apply(fit(gtC1xyz, pick(onGt(ref), gtC1), all(gtC1.length)), gt);
-function scoreVsExperiment(x) { const P = onGt(x); return { tm: tmScore(pick(P, gtC1), gtC1xyz, gtC1.length).tm, lddt: lddt(P, gtPairs) }; }
+function scoreVsExperiment(x) {
+  let best = null;
+  for (const idx of gtAssign) { const P = pick(x, idx), tm = tmScore(pick(P, gtC1), gtC1xyz, gtC1.length).tm; if (!best || tm > best.tm) best = { tm, lddt: lddt(P, gtPairs) }; }
+  return best;
+}
 $("t-tm-s").textContent = `PyTorch Nucleo ${target.ref_tm.toFixed(2)}`; $("t-lddt-s").textContent = `PyTorch Nucleo ${target.ref_lddt.toFixed(2)}`;
 
 const statOf = t => {
@@ -208,12 +226,11 @@ function renderIO(g, vals = {}) {
 }
 ["trunk", "diffusion", "confidence"].forEach(g => renderIO(g));
 
-const gunzip = async u8 => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 // Rebuild the fp32 external data of a graph from its quantised download (web_spike/build_quant.py).
-function dequantise(blob, meta) {
+function dequantise(blob, meta, local) {
   const out = new Uint8Array(meta.data_bytes);
   for (const e of meta.entries) {
-    if (e.kind === "raw") { out.set(blob.subarray(e.src, e.src + e.len), e.off); continue; }
+    if (e.kind === "raw") { out.set((e.local ? local : blob).subarray(e.src, e.src + e.len), e.off); continue; }
     const n = e.len / 4, C = e.shape[e.axis], sc = new Float32Array(blob.slice(e.src, e.src + 4 * C).buffer);
     const q = new Int8Array(blob.buffer, blob.byteOffset + e.src + 4 * C, n), f = new Float32Array(n);
     if (e.axis === 0) { const per = n / C; for (let c = 0, i = 0; c < C; c++) { const k = sc[c]; for (let t = 0; t < per; t++, i++) f[i] = q[i] * k; } }
@@ -223,26 +240,30 @@ function dequantise(blob, meta) {
   return out;
 }
 const sess = {}, suf = FP === "16" ? "_fp16" : "", graphs = ["trunk", "diffusion", "confidence"];
-{
+if (!DEMO) {
   // The files download in parallel, straight from MODEL_BASE; each is kept in the browser cache once complete.
-  const files = W === "full" ? graphs.map(g => `${g}${suf}.onnx`) : graphs.flatMap(g => [`${g}_${W}.bin.gz`, `${g}_${W}.onnx.gz`, `${g}_${W}.json`]);
+  const files = W === "full" ? graphs.map(g => `${g}${suf}.onnx`) : graphs.flatMap(g => [`${g}_${W}.bin.gz`, `${TDIR}${g}.onnx.gz`, `${TDIR}${g}_${W}.json`]);
   const prog = Object.fromEntries(files.map(f => [f, { got: 0, frac: 0, cached: false }])), t0 = now();
   const report = () => {
     const got = files.reduce((a, f) => a + prog[f].got, 0), frac = files.reduce((a, f) => a + prog[f].frac, 0) / files.length;
     if (files.every(f => prog[f].cached)) return status("Loading models from the browser cache…", frac);
     status(`Downloading models (first visit only, then cached): ${(got / 1e6).toFixed(0)} MB at ${(got / Math.max(now() - t0, 0.5) / 1e6).toFixed(1)} MB/s`, frac);
   };
+  const tf = now();
   const bytes = Object.fromEntries(await Promise.all(files.map(async f => [f, await fetchModel(f, (fr, cached, got) => { prog[f] = { got: got || 0, frac: fr, cached }; report(); })])));
+  console.log(`[load] files ${(now() - tf).toFixed(1)} s`);
   for (const g of graphs) {
     status(`Preparing ${g} model…`, 1); await new Promise(r => setTimeout(r));
-    const opts = { executionProviders: [EP], graphOptimizationLevel: "all" };
+    const opts = { executionProviders: [EP], graphOptimizationLevel: Q.get("opt") || "all" };
     if (W === "full") sess[g] = await ort.InferenceSession.create(bytes[`${g}${suf}.onnx`], opts);
     else {
-      const meta = JSON.parse(new TextDecoder().decode(bytes[`${g}_${W}.json`]));
-      const data = dequantise(await gunzip(bytes[`${g}_${W}.bin.gz`]), meta);
-      sess[g] = await ort.InferenceSession.create(await gunzip(bytes[`${g}_${W}.onnx.gz`]), { ...opts, externalData: [{ path: meta.data, data }] });
+      const meta = JSON.parse(new TextDecoder().decode(bytes[`${TDIR}${g}_${W}.json`]));
+      const local = meta.local ? await gunzip(await fetchModel(`${TDIR}${g}.local.bin.gz`, () => {})) : null;
+      const ta = now(), blob = await gunzip(bytes[`${g}_${W}.bin.gz`]), tb = now(), data = dequantise(blob, meta, local), tc = now();
+      sess[g] = await ort.InferenceSession.create(await gunzip(bytes[`${TDIR}${g}.onnx.gz`]), { ...opts, externalData: [{ path: meta.data, data }] });
+      console.log(`[load] ${g}: gunzip ${(tb - ta).toFixed(1)} s, dequantise ${(tc - tb).toFixed(1)} s, session ${(now() - tc).toFixed(1)} s`);
     }
-    for (const f of files) if (f.startsWith(g)) bytes[f] = null;
+    for (const f of files) if (f.includes(g)) bytes[f] = null;
   }
 }
 const feed = (g, st) => Object.fromEntries(man.graphs[g].inputs.map(n => [n, st[n] ?? feats[n]]));
@@ -266,7 +287,7 @@ function show(x, pl = resPlddt) {
   const ov = $("overlay").value;
   if (ov !== "none") viewer.addModel(ov === "exp" ? pdbOf(gtInRefFrame, gtIdx) : pdbOf(ref), "pdb").setStyle({}, { cartoon: { color: "#c9c9c9", opacity: 0.6 } });
   $("lg-ov").style.display = ov === "none" ? "none" : ""; $("lg-ov-t").textContent = ov === "exp" ? "experimental structure" : "PyTorch Nucleo";
-  const colorfunc = a => (viewPl ? rampCss((viewPl[a.resi - 1] - 50) / 50) : "#1d6b62");
+  const colorfunc = a => (viewPl ? rampCss((viewPl[tokOf[a.serial - 1]] - 50) / 50) : "#1d6b62");
   viewer.addModel(pdbOf(x), "pdb").setStyle({}, { cartoon: { colorfunc }, stick: { radius: 0.13, colorfunc } });
   if (firstView) { viewer.zoomTo(); firstView = false; }
   viewer.render();
@@ -281,6 +302,21 @@ function resetState() {
 }
 resetState();
 
+function drawZ(nrm) {
+  const offd = Array.from(nrm).filter((_, p) => Math.floor(p / N) !== p % N).sort((a, b) => a - b);
+  const lo = offd[Math.floor(0.02 * offd.length)], hi = offd[Math.floor(0.98 * offd.length)];
+  heatmap($("hm-z"), N, i => (nrm[i] - lo) / (hi - lo || 1), (i, j) => `residues ${i + 1}, ${j + 1}: ${nrm[i * N + j].toFixed(0)}`);
+  $("z-lo").textContent = "≤" + lo.toFixed(0); $("z-hi").textContent = "≥" + hi.toFixed(0);
+}
+const drawDz = () => lineChart($("ch-dz"), S.dz.map((y, i) => ({ x: i + 1, y, label: `recycle ${i + 1}: ${y.toFixed(2)}` })), { ymin: 0, xlabel: "recycle", xmin: 1 });
+function drawConf(pl, pae) {
+  const cv = $("strip"), ctx = cv.getContext("2d"), bw = cv.width / N; ctx.clearRect(0, 0, cv.width, cv.height);
+  for (let r = 0; r < N; r++) { const h = pl[r] / 100 * cv.height; ctx.fillStyle = rampCss((pl[r] - 50) / 50); ctx.fillRect(r * bw + 0.5, cv.height - h, bw - 1, h); }
+  cv.onmousemove = e => { const b = cv.getBoundingClientRect(), r = Math.min(N - 1, Math.floor((e.clientX - b.left) / b.width * N)); showTip(e, `${seqFlat[r]}${r + 1}: pLDDT ${pl[r].toFixed(1)}`); };
+  cv.onmouseleave = hideTip;
+  heatmap($("hm-pae"), N, i => 1 - pae[i] / 30, (i, j) => `aligned on ${i + 1}, error at ${j + 1}: ${pae[i * N + j].toFixed(1)} Å`);
+}
+
 async function trunkOnce() {
   status(`Trunk: recycle ${S.recycles + 1}…`);
   const t0 = now(), inp = { s_prev: S.s, z_prev: S.z };
@@ -290,13 +326,10 @@ async function trunkOnce() {
   const dt = now() - t0;
   $("tm-trunk").textContent = `recycle ${S.recycles} · ${dt.toFixed(2)} s`;
   renderIO("trunk", { ...inp, ...T });
-  const nrm = new Float32Array(N * N); let lo = Infinity, hi = 0;
-  for (let p = 0; p < N * N; p++) { let v = 0; for (let c = 0; c < 128; c++) { const q = zn[p * 128 + c]; v += q * q; } nrm[p] = Math.sqrt(v); lo = Math.min(lo, nrm[p]); hi = Math.max(hi, nrm[p]); }
-  const offd = Array.from(nrm).filter((_, p) => Math.floor(p / N) !== p % N).sort((a, b) => a - b);
-  lo = offd[Math.floor(0.02 * offd.length)]; hi = offd[Math.floor(0.98 * offd.length)];
-  heatmap($("hm-z"), N, i => (nrm[i] - lo) / (hi - lo || 1), (i, j) => `residues ${i + 1}, ${j + 1}: ${nrm[i * N + j].toFixed(0)}`);
-  $("z-lo").textContent = "≤" + lo.toFixed(0); $("z-hi").textContent = "≥" + hi.toFixed(0);
-  lineChart($("ch-dz"), S.dz.map((y, i) => ({ x: i + 1, y, label: `recycle ${i + 1}: ${y.toFixed(2)}` })), { ymin: 0, xlabel: "recycle", xmin: 1 });
+  const nrm = new Float32Array(N * N);
+  for (let p = 0; p < N * N; p++) { let v = 0; for (let c = 0; c < 128; c++) { const q = zn[p * 128 + c]; v += q * q; } nrm[p] = Math.sqrt(v); }
+  S.nrm = nrm; drawZ(nrm);
+  drawDz();
   return dt;
 }
 
@@ -341,12 +374,7 @@ async function confidence() {
   const sp = superpose(S.x, ref, c1); S.aligned = sp.aligned;
   $("tm-conf").textContent = `${dt.toFixed(2)} s`;
   renderIO("confidence", { ...inp, ...C });
-  const cv = $("strip"), ctx = cv.getContext("2d"), bw = cv.width / N; ctx.clearRect(0, 0, cv.width, cv.height);
-  for (let r = 0; r < N; r++) { const h = resPlddt[r] / 100 * cv.height; ctx.fillStyle = rampCss((resPlddt[r] - 50) / 50); ctx.fillRect(r * bw + 0.5, cv.height - h, bw - 1, h); }
-  cv.onmousemove = e => { const b = cv.getBoundingClientRect(), r = Math.min(N - 1, Math.floor((e.clientX - b.left) / b.width * N)); showTip(e, `${target.sequence[r]}${r + 1}: pLDDT ${resPlddt[r].toFixed(1)}`); };
-  cv.onmouseleave = hideTip;
-  const pae = C.pae.data;
-  heatmap($("hm-pae"), N, i => 1 - pae[i] / 30, (i, j) => `aligned on ${i + 1}, error at ${j + 1}: ${pae[i * N + j].toFixed(1)} Å`);
+  S.pae = C.pae.data; drawConf(resPlddt, S.pae);
   $("v-ttl").textContent = `Structure · ${S.recycles} recycle${S.recycles > 1 ? "s" : ""}, ${S.steps} steps · coloured by pLDDT`;
   show(S.aligned);
   return { dt, plddt: mean, rmsd: sp.rmsd, ...scoreVsExperiment(S.x) };
@@ -385,8 +413,9 @@ function renderHistory() {
 
 let busy = false, failed = false;
 function setButtons() {
-  $("b-run").disabled = busy || failed || S.recycles > 0; $("b-rec").disabled = busy || failed || S.recycles === 0;
-  $("b-step").disabled = busy || failed || S.recycles === 0; $("b-reset").disabled = busy || failed || S.recycles === 0;
+  const off = busy || failed || DEMO;
+  $("b-run").disabled = off || S.recycles > 0; $("b-rec").disabled = off || S.recycles === 0;
+  $("b-step").disabled = off || S.recycles === 0; $("b-reset").disabled = off || S.recycles === 0;
 }
 async function update(action) {
   if (busy) return; busy = true; setButtons(); if (snaps.length) viewSnap(snaps.length - 1);
@@ -412,9 +441,25 @@ $("overlay").onchange = () => (snaps.length && !busy ? viewSnap(tlAt()) : show(S
 $("b-run").textContent = `Run (1 recycle, ${START_STEPS} steps)`;
 ["ch-dz", "ch-traj", "ch-plddt", "ch-rmsd"].forEach(i => lineChart($(i), []));
 renderHistory();
-$("note").textContent = `This demo is fixed to one target (${target.name}): the exported graphs have this target's shapes. One structure is sampled per update, from the same seed, so changes come from the settings and not from the noise. "+1 trunk recycle" continues the trunk from its current state and then re-runs diffusion and confidence. "+${STEP_INC} diffusion steps" re-runs the sampler from noise with a longer schedule, because a denoising schedule cannot be extended once it has finished. "PyTorch Nucleo" is the top-ranked structure of a ${target.ref_label}; RMSD is to that structure, over C1′ atoms after superposition. TM-score and lDDT are measured against the ${target.gt_label}, which lacks the first nucleotide: TM-score over C1′ atoms, residue for residue, normalised by its ${gtC1.length} nucleotides; lDDT over all atoms (15 Å radius, no stereochemistry check), so it can read slightly higher than the benchmark's checked lDDT. The dashed line is the PyTorch Nucleo structure scored the same way.`;
+$("note").textContent = `Each target in the menu has its own exported graphs, with that target's shapes; all of them share one set of weights. Inputs are the RNA chains only, without an alignment, templates or ligands. One structure is sampled per update, from the same seed, so changes come from the settings and not from the noise. "+1 trunk recycle" continues the trunk from its current state and then re-runs diffusion and confidence. "+${STEP_INC} diffusion steps" re-runs the sampler from noise with a longer schedule, because a denoising schedule cannot be extended once it has finished. "PyTorch Nucleo" is the top-ranked structure of a ${target.ref_label}; RMSD is to that structure, over C1′ atoms after superposition. TM-score and lDDT are measured against the ${target.gt_label}, which can lack nucleotides that were not resolved: TM-score over C1′ atoms, residue for residue, normalised by its ${gtC1.length} nucleotides; lDDT over all atoms (15 Å radius, no stereochemistry check), so it can read slightly higher than the benchmark's checked lDDT. The dashed line is the PyTorch Nucleo structure scored the same way.`;
 status("Ready. Press Run.", 0); setButtons();
-window.APP = { S, update, EP, FP };
+window.APP = { S, update, EP, FP, snaps };
+
+// Phones: show the run computed beforehand (tests/make_demo.mjs) instead of loading the model.
+if (DEMO) {
+  $("warn").style.display = ""; $("seed").disabled = true;
+  try {
+    const d = JSON.parse(new TextDecoder().decode(await gunzip(new Uint8Array(await (await fetch(TDIR + "demo.json.gz")).arrayBuffer()))));
+    const h = d.hist[d.hist.length - 1];
+    Object.assign(S, { hist: d.hist, dz: d.dz, traj: d.traj, recycles: h.recycles, steps: h.steps });
+    for (const s of d.snaps) snaps.push({ x: Float32Array.from(s.x), pl: Float32Array.from(s.pl) });
+    S.aligned = snaps[snaps.length - 1].x; resPlddt = snaps[snaps.length - 1].pl;
+    drawZ(Float32Array.from(d.znorm)); drawDz(); drawConf(resPlddt, d.pae);
+    lineChart($("ch-traj"), S.traj, { ymin: 0, xlabel: "step", xmin: 1 });
+    renderHistory(); setButtons(); viewSnap(snaps.length - 1);
+    status(`Pre-computed run (${d.weights} weights, computed in desktop Chrome): ${d.hist.length} updates. Step through them with the timeline under the structure.`, 1);
+  } catch (e) { console.error(e); status("No pre-computed run is available for this target."); }
+}
 
 // scripted run for tests: ?auto=run,recycle,steps
 if (Q.get("auto")) { for (const a of Q.get("auto").split(",")) await update(a); window.APP_DONE = true; }

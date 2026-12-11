@@ -43,24 +43,47 @@ cd tests && npm install && node test_site.mjs "ep=wasm&auto=run,recycle,steps" s
 URL parameters: `ep=webgpu|wasm`, `w=q6|q8`, `fp=32|16`, `steps=<diffusion steps of the first run>`,
 `models=<base URL of the model files>`, `auto=run,recycle,steps` (scripted clicks, for tests).
 
-## Re-exporting the models
+## Targets
 
-The scripts in `export/` expect to sit in a folder named `web_spike/` inside a Nucleo checkout with its environment
-and weights installed (they import the Nucleo code and write to `web_spike/onnx/` and `web_spike/web/`):
+The page folds any of the targets in `site/targets/` (menu at the top, or `?t=<id>`): the 14 public evaluation targets
+of Nucleo with at most 150 nucleotides, RNA chains only, no alignment, templates or ligands. Each folder holds
+
+- `features.bin.gz`, `features.json`: the input features of that target;
+- `target.json`: atoms, the PyTorch Nucleo structure (top-1 of a full run), the experimental structure and the
+  PyTorch structure's TM-score and lDDT against it;
+- `trunk|diffusion|confidence.onnx.gz`: the graphs for that target's sizes, without weights;
+- `*_q6.json`, `*_q8.json`: where each of the graph's tensors sits in the shared weight files.
+
+The weights are the same for every target and are downloaded once, from Hugging Face.
+
+## Rebuilding
+
+The scripts in `export/` expect to sit in a folder named `web_spike/` inside a Nucleo checkout with its environment,
+weights and evaluation references installed (they import the Nucleo code):
 
 ```bash
-EXPORTER=legacy python web_spike/export_onnx.py     # three fp32 graphs + reference inputs/outputs
+# shared weights, once (from the 9EBP export)
+EXPORTER=legacy python web_spike/export_onnx.py     # three fp32 graphs + reference inputs/outputs -> web_spike/onnx/
 python web_spike/verify_onnx.py                     # parity with PyTorch in onnxruntime
-python web_spike/build_quant.py 8 6                 # 8- and 6-bit downloads (gzip the *_q?.onnx afterwards)
-python web_spike/make_web_inputs.py                 # features.bin / features.json
-python web_spike/make_site_data.py                  # target.json (atoms + reference structure)
+python web_spike/build_quant.py 8 6                 # 8- and 6-bit weight files
+
+# every target in web_spike/targets.tsv (id, nucleotides, chains); inputs in web_spike/inputs/<id>_rna_only.json
+web_spike/run_native_all.sh                         # PyTorch reference predictions (GPU)
+web_spike/build_all.sh                              # export, parity check, package -> web_spike/web/targets/<id>/
+node tests/score_refs.mjs web_spike/web             # score the references, write targets/index.json
+node tests/make_demo.mjs web_spike/web               # the run shown to phones -> targets/<id>/demo.json.gz (local server on 8765)
+node tests/check_metrics.mjs <pdb dir> <reference>  # the page's TM-score against USalign
 ```
+
+Phones cannot hold the model in memory (about 4 GB while loading), so on a phone the page loads nothing and shows a warning with a run computed beforehand in desktop Chrome with the 8-bit weights: Run, 4 × "+1 trunk recycle", 5 × "+10 diffusion steps". `?demo=1` shows that view on any device, `?demo=0` forces the live model.
 
 ## Limits
 
-- One fixed target (9EBP RNA, 81 nt): the graphs are exported with this target's shapes.
+- Fixed targets: each graph is exported with one target's shapes, so changing target rebuilds the sessions.
 - One sample per update; the chemical reactivity head is not exported; no relaxation.
-- The RMSD reference is a full native Nucleo prediction of the same input, not the experimental structure.
+- TM-score and lDDT are computed in the page (`site/metrics.js`): TM-score over C1' atoms, residue for residue; lDDT over
+  all atoms without a stereochemistry check. They are not the benchmark's numbers.
+- The unquantised fp32 and fp16 graphs exist for 9EBP only.
 
 ## Licence
 

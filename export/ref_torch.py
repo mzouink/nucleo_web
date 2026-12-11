@@ -6,7 +6,7 @@ from wrappers import *
 from nucleo.model.utils import centre_random_augmentation
 from nucleo.utils.torch_utils import to_device
 
-P, configs, runner, data, atom_array = setup(os.path.join(REPO, "web_spike/inputs/9EBP_rna_only.json"), os.path.join(REPO, "web_spike/out_ref"))
+P, configs, runner, data, atom_array = setup(os.path.join(REPO, f"web_spike/inputs/{os.environ.get('TARGET', '9EBP')}_rna_only.json"), os.path.join(REPO, "web_spike/out_ref"))
 m = runner.model.eval(); dev = runner.device
 f = prepare_features(m, to_device(data["input_feature_dict"], dev))
 names, feats = split_features(f)

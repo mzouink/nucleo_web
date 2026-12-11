@@ -158,8 +158,9 @@ if LEGACY:
     torch.Tensor.new_ones, torch.Tensor.new_zeros = _const_factory(1.0), _const_factory(0.0)
     PR.rearrange_qk_to_dense_trunk = TR.rearrange_qk_to_dense_trunk = _qk_static
     PR.rearrange_to_dense_trunk = _dense_static
-OUT = os.path.join(REPO, "web_spike/onnx"); os.makedirs(OUT, exist_ok=True)
-P, configs, runner, data, atom_array = setup(os.path.join(REPO, "web_spike/inputs/9EBP_rna_only.json"), os.path.join(REPO, "web_spike/out_ref"), device="cpu")
+TARGET = os.environ.get("TARGET", "")   # TARGET=<id> exports that target into onnx_t/<id>; unset is the original 9EBP export into onnx/
+OUT = os.path.join(REPO, "web_spike/onnx_t", TARGET) if TARGET else os.path.join(REPO, "web_spike/onnx"); os.makedirs(OUT, exist_ok=True)
+P, configs, runner, data, atom_array = setup(os.path.join(REPO, f"web_spike/inputs/{TARGET or '9EBP'}_rna_only.json"), os.path.join(REPO, "web_spike/out_ref"), device="cpu")
 m = runner.model.eval().float()
 f = prepare_features(m, to_device(data["input_feature_dict"], torch.device("cpu")))
 names, feats = split_features(f)

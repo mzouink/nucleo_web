@@ -4,7 +4,7 @@ import fs from "fs"; import path from "path"; import { execFileSync } from "chil
 const here = path.dirname(fileURLToPath(import.meta.url)), tmp = path.join(here, "node_modules", ".metrics.mjs");
 fs.mkdirSync(path.dirname(tmp), { recursive: true }); fs.copyFileSync(path.join(here, "../site/metrics.js"), tmp);
 const M = await import(pathToFileURL(tmp));
-const tj = path.join(here, "../site/target.json"), t = JSON.parse(fs.readFileSync(tj));
+const tj = path.join(here, "../site/targets/9EBP/target.json"), t = JSON.parse(fs.readFileSync(tj));
 const Q = Float32Array.from(t.gt_coords), pairs = M.lddtPairs(Q, t.gt_res);
 const c1 = t.gt_idx.map((i, k) => (t.atoms[i][0] === "C1'" ? k : -1)).filter(k => k >= 0), L = c1.length;
 const pick = (X, ks) => { const o = new Float32Array(3 * ks.length); ks.forEach((k, j) => o.set(X.subarray(3 * k, 3 * k + 3), 3 * j)); return o; };

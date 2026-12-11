@@ -1,6 +1,7 @@
 """Parity of the exported graphs with the PyTorch reference outputs in onnxruntime (CPU). Usage: verify_onnx.py [suffix]"""
 import sys, os, time, numpy as np, onnxruntime as ort
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "onnx")
+if os.environ.get("TARGET"): D = os.path.join(os.path.dirname(D), "onnx_t", os.environ["TARGET"])
 suf = sys.argv[1] if len(sys.argv) > 1 else ""
 for g in ("trunk", "diffusion", "confidence"):
     ref = np.load(os.path.join(D, f"{g}.ref.npz"))
