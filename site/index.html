@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nucleo in the browser</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%231d6b62%22/%3E%3Cpath d=%22M19 48V16h7l12 21V16h7v32h-7L26 27v21z%22 fill=%22%23fff%22/%3E%3C/svg%3E">
+<style>
+:root {
+  --ink: #141414; --ink-2: #363636; --muted: #666666; --accent: #1d6b62; --accent-hover: #144e48;
+  --accent-soft: #f2f7f6; --line: #e6e6e6; --line-strong: #cccccc; --wash: #fafafa; --surface: #ffffff;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --radius: 6px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--surface); font: 14.5px/1.6 var(--font-sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+header { position: sticky; top: 0; z-index: 30; background: #fff; border-bottom: 1px solid var(--line); }
+nav { max-width: 1180px; margin: 0 auto; min-height: 52px; padding: 8px 28px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.brand { font-weight: 650; letter-spacing: -0.025em; font-size: 18px; } .brand span { color: var(--accent); }
+.env { font: 12px var(--font-mono); color: var(--muted); text-align: right; }
+.env { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.wlab { display: inline-flex; align-items: center; gap: 6px; }
+#wsel { font: 12px var(--font-mono); color: var(--ink); background: #fff; border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 6px; cursor: pointer; }
+#wsel:hover { border-color: var(--ink); }
+main { max-width: 1180px; margin: 0 auto; padding: 22px 28px 60px; }
+h1 { font-size: 26px; letter-spacing: -0.03em; margin: 6px 0 4px; }
+.lead { color: var(--muted); margin: 0 0 14px; max-width: 860px; }
+.seq { font: 12px/1.5 var(--font-mono); background: var(--wash); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; word-break: break-all; color: var(--ink-2); }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 16px 0 6px; }
+button { font: inherit; font-size: 13.5px; font-weight: 550; border: 1px solid var(--line-strong); border-radius: var(--radius); background: #fff; color: var(--ink); padding: 8px 14px; cursor: pointer; transition: background .15s, border-color .15s; }
+button:hover:not(:disabled) { border-color: var(--ink); background: var(--wash); }
+button.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+button.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.controls label { font-size: 12.5px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+.controls input[type=number] { width: 74px; font: 12.5px var(--font-mono); padding: 5px 6px; border: 1px solid var(--line-strong); border-radius: 4px; }
+#status { font-size: 13px; color: var(--ink-2); min-height: 22px; margin: 4px 0 2px; }
+#bar { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; margin-bottom: 16px; } #bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+.tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 0 0 18px; }
+.tile { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+.tile .k { font-size: 11.5px; color: var(--muted); } .tile .v { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; } .tile .s { font-size: 11.5px; color: var(--muted); }
+.card { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 16px; }
+.card > h2 { display: flex; align-items: baseline; gap: 10px; margin: 0; padding: 10px 14px; font-size: 15.5px; letter-spacing: -0.015em; border-bottom: 1px solid var(--line); background: var(--wash); border-radius: var(--radius) var(--radius) 0 0; }
+.card > h2 .n { color: var(--accent); font-family: var(--font-mono); font-size: 12px; } .card > h2 .t { margin-left: auto; font: 12px var(--font-mono); color: var(--muted); font-weight: 400; }
+.body { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 0; }
+.io { border-right: 1px solid var(--line); padding: 10px 12px; font-size: 12px; }
+.io h3 { margin: 4px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+.io table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-family: var(--font-mono); font-size: 11px; }
+.io td { padding: 1.5px 4px 1.5px 0; vertical-align: top; white-space: nowrap; } .io td.sh { color: var(--muted); } .io td.st { color: var(--ink-2); text-align: right; }
+.io tr.state td:first-child { color: var(--accent); font-weight: 600; }
+.io details summary { cursor: pointer; color: var(--muted); font-size: 11.5px; margin: 2px 0 4px; }
+.viz { padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.fig { display: flex; flex-direction: column; gap: 4px; } .fig .cap { font-size: 11.5px; color: var(--muted); max-width: 300px; }
+.fig .ttl { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+canvas.hm { image-rendering: pixelated; border: 1px solid var(--line); width: 220px; height: 220px; }
+.ramp { display: flex; align-items: center; gap: 6px; font: 10.5px var(--font-mono); color: var(--muted); } .ramp i { display: block; width: 110px; height: 8px; border-radius: 2px; }
+#viewer { width: 440px; height: 360px; position: relative; border: 1px solid var(--line); border-radius: var(--radius); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--muted); align-items: center; } .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+svg.chart { display: block; overflow: visible; } svg.chart text { font: 10.5px var(--font-sans); fill: var(--muted); }
+#strip { display: block; border: 1px solid var(--line); }
+table.hist { border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; } table.hist th, table.hist td { padding: 4px 12px 4px 0; text-align: right; border-bottom: 1px solid var(--line); } table.hist th { font-weight: 600; color: var(--muted); font-size: 11.5px; } table.hist td:nth-child(2), table.hist th:nth-child(2) { text-align: left; }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: #fff; font: 11.5px var(--font-mono); padding: 4px 7px; border-radius: 4px; display: none; z-index: 50; white-space: nowrap; }
+.note { font-size: 12px; color: var(--muted); max-width: 900px; }
+@media (max-width: 900px) { .body { grid-template-columns: 1fr; } .io { border-right: 0; border-bottom: 1px solid var(--line); } .tiles { grid-template-columns: repeat(2, 1fr); } #viewer { width: 100%; } }
+</style>
+</head>
+<body>
+<header><nav><div class="brand"><span>Nucleo</span> in the browser</div><div class="env"><span id="env">starting…</span>
+  <label class="wlab">weights <select id="wsel" title="Which copy of the weights to download. Changing it reloads the page.">
+    <option value="q6">6-bit · 141 MB</option>
+    <option value="q8">8-bit · 190 MB</option>
+    <option value="fp16">fp16 · 860 MB (GPU only, unverified)</option>
+    <option value="fp32">fp32, original · 1.7 GB</option>
+  </select></label></div></nav></header>
+<main>
+  <h1>RNA structure prediction, running in this page</h1>
+  <p class="lead">Nucleo's three stages run here as ONNX graphs with onnxruntime-web: no server takes part in the prediction. Add trunk recycles and diffusion steps one click at a time and watch the scores and the fold change.</p>
+  <div class="seq" id="seq"></div>
+
+  <div class="controls">
+    <button class="primary" id="b-run" disabled>Run (1 recycle, 10 steps)</button>
+    <button id="b-rec" disabled>+1 trunk recycle</button>
+    <button id="b-step" disabled>+10 diffusion steps</button>
+    <button id="b-reset" disabled>Reset</button>
+    <label>seed <input type="number" id="seed" value="101"></label>
+    <label><input type="checkbox" id="showref" checked> show reference</label>
+  </div>
+  <div id="status">Loading…</div>
+  <div id="bar"><i></i></div>
+
+  <div class="tiles">
+    <div class="tile"><div class="k">Trunk recycles</div><div class="v" id="t-rec">0</div><div class="s">full model: 10</div></div>
+    <div class="tile"><div class="k">Diffusion steps</div><div class="v" id="t-step">–</div><div class="s">full model: 200</div></div>
+    <div class="tile"><div class="k">Mean pLDDT</div><div class="v" id="t-plddt">–</div><div class="s" id="t-plddt-s">reference –</div></div>
+    <div class="tile"><div class="k">RMSD to reference (C1′)</div><div class="v" id="t-rmsd">–</div><div class="s">Å, after superposition</div></div>
+    <div class="tile"><div class="k">Last update took</div><div class="v" id="t-time">–</div><div class="s" id="t-time-s">&nbsp;</div></div>
+  </div>
+
+  <section class="card">
+    <h2><span class="n">1</span> Trunk <span class="t" id="tm-trunk"></span></h2>
+    <div class="body">
+      <div class="io" id="io-trunk"></div>
+      <div class="viz">
+        <div class="fig"><div class="ttl">Pair representation z, per-pair norm</div><canvas class="hm" id="hm-z" width="81" height="81"></canvas>
+          <div class="ramp"><span id="z-lo">0</span><i id="ramp-z"></i><span id="z-hi"></span></div>
+          <div class="cap">Residue i (rows) against residue j (columns). Structure in this map is what the trunk has worked out about which residues interact. Colour range covers the 2nd to 98th percentile off the diagonal.</div></div>
+        <div class="fig"><div class="ttl">Change in z per recycle (mean |Δz|)</div><div id="ch-dz"></div>
+          <div class="cap">How much one more recycle still moves the pair representation.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">2</span> Diffusion <span class="t" id="tm-diff"></span></h2>
+    <div class="body">
+      <div class="io" id="io-diffusion"></div>
+      <div class="viz">
+        <div class="fig"><div class="ttl" id="v-ttl">Structure</div><div id="viewer"></div>
+          <div class="legend"><span><i style="background:#0f4a43"></i>prediction, darker = higher pLDDT</span><span><i style="background:#c9c9c9"></i>reference</span></div>
+          <div class="ramp"><span>pLDDT 50</span><i id="ramp-p"></i><span>100</span></div></div>
+        <div class="fig"><div class="ttl">Denoised estimate vs reference, by step</div><div id="ch-traj"></div>
+          <div class="cap">C1′ RMSD of the network's clean-structure estimate at each denoising step of the current run.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">3</span> Confidence <span class="t" id="tm-conf"></span></h2>
+    <div class="body">
+      <div class="io" id="io-confidence"></div>
+      <div class="viz">
+        <div class="fig"><div class="ttl">pLDDT per residue</div><canvas id="strip" width="405" height="70"></canvas>
+          <div class="ramp"><span>50</span><i id="ramp-p2"></i><span>100</span></div>
+          <div class="cap">Bar height and shade both show the residue's mean pLDDT (axis 0 to 100).</div></div>
+        <div class="fig"><div class="ttl">Predicted aligned error</div><canvas class="hm" id="hm-pae" width="81" height="81"></canvas>
+          <div class="ramp"><span>0 Å</span><i id="ramp-e"></i><span>30 Å</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">4</span> History</h2>
+    <div class="viz">
+      <div class="fig"><div class="ttl">Mean pLDDT by update</div><div id="ch-plddt"></div></div>
+      <div class="fig"><div class="ttl">RMSD to reference by update (Å)</div><div id="ch-rmsd"></div></div>
+      <div class="fig"><table class="hist" id="hist"><thead><tr><th>#</th><th>action</th><th>recycles</th><th>steps</th><th>pLDDT</th><th>RMSD Å</th><th>time s</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <p class="note" id="note"></p>
+</main>
+<div id="tip"></div>
+<script src="vendor/3Dmol-min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

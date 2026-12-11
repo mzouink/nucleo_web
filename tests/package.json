@@ -1,0 +1,1 @@
+{ "name": "nucleo-web-tests", "private": true, "type": "module", "dependencies": { "puppeteer-core": "^26.1.0" } }

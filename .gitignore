@@ -1,0 +1,8 @@
+node_modules/
+*.onnx
+*.onnx.gz
+*.bin.gz
+*.data
+*.npz
+__pycache__/
+*.png
