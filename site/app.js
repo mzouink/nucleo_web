@@ -240,7 +240,9 @@ function dequantise(blob, meta, local) {
   return out;
 }
 const sess = {}, suf = FP === "16" ? "_fp16" : "", graphs = ["trunk", "diffusion", "confidence"];
-if (!DEMO) {
+// The models load in the background: the page is drawn first, and Run is enabled once the three sessions exist.
+let loaded = false;
+const modelsReady = DEMO ? Promise.resolve() : (async () => {
   // The files download in parallel, straight from MODEL_BASE; each is kept in the browser cache once complete.
   const files = W === "full" ? graphs.map(g => `${g}${suf}.onnx`) : graphs.flatMap(g => [`${g}_${W}.bin.gz`, `${TDIR}${g}.onnx.gz`, `${TDIR}${g}_${W}.json`]);
   const prog = Object.fromEntries(files.map(f => [f, { got: 0, frac: 0, cached: false }])), t0 = now();
@@ -265,7 +267,8 @@ if (!DEMO) {
     }
     for (const f of files) if (f.includes(g)) bytes[f] = null;
   }
-}
+  loaded = true;
+})();
 const feed = (g, st) => Object.fromEntries(man.graphs[g].inputs.map(n => [n, st[n] ?? feats[n]]));
 
 // ---------- viewer ----------
@@ -413,12 +416,12 @@ function renderHistory() {
 
 let busy = false, failed = false;
 function setButtons() {
-  const off = busy || failed || DEMO;
+  const off = busy || failed || DEMO || !loaded;
   $("b-run").disabled = off || S.recycles > 0; $("b-rec").disabled = off || S.recycles === 0;
   $("b-step").disabled = off || S.recycles === 0; $("b-reset").disabled = off || S.recycles === 0;
 }
 async function update(action) {
-  if (busy) return; busy = true; setButtons(); if (snaps.length) viewSnap(snaps.length - 1);
+  if (busy || !loaded) return; busy = true; setButtons(); if (snaps.length) viewSnap(snaps.length - 1);
   try {
     const t0 = now(); let tT = 0;
     if (action === "trunkonly") { await trunkOnce(); busy = false; setButtons(); return; }
@@ -442,7 +445,11 @@ $("b-run").textContent = `Run (1 recycle, ${START_STEPS} steps)`;
 ["ch-dz", "ch-traj", "ch-plddt", "ch-rmsd"].forEach(i => lineChart($(i), []));
 renderHistory();
 $("note").textContent = `Each target in the menu has its own exported graphs, with that target's shapes; all of them share one set of weights. Inputs are the RNA chains only, without an alignment, templates or ligands. One structure is sampled per update, from the same seed, so changes come from the settings and not from the noise. "+1 trunk recycle" continues the trunk from its current state and then re-runs diffusion and confidence. "+${STEP_INC} diffusion steps" re-runs the sampler from noise with a longer schedule, because a denoising schedule cannot be extended once it has finished. "PyTorch Nucleo" is the top-ranked structure of a ${target.ref_label}; RMSD is to that structure, over C1′ atoms after superposition. TM-score and lDDT are measured against the ${target.gt_label}, which can lack nucleotides that were not resolved: TM-score over C1′ atoms, residue for residue, normalised by its ${gtC1.length} nucleotides; lDDT over all atoms (15 Å radius, no stereochemistry check), so it can read slightly higher than the benchmark's checked lDDT. The dashed line is the PyTorch Nucleo structure scored the same way.`;
-status("Ready. Press Run.", 0); setButtons();
+setButtons();
+modelsReady.then(() => { if (!DEMO) { status("Ready. Press Run.", 0); setButtons(); } }, e => {
+  console.error(e); window.APP_ERROR = String(e && e.stack || e); failed = true; setButtons();
+  status("Could not load the model: " + String(e && e.message || e).split("\n")[0].slice(0, 300));
+});
 window.APP = { S, update, EP, FP, snaps };
 
 // Phones: show the run computed beforehand (tests/make_demo.mjs) instead of loading the model.
@@ -462,4 +469,4 @@ if (DEMO) {
 }
 
 // scripted run for tests: ?auto=run,recycle,steps
-if (Q.get("auto")) { for (const a of Q.get("auto").split(",")) await update(a); window.APP_DONE = true; }
+if (Q.get("auto")) { await modelsReady; for (const a of Q.get("auto").split(",")) await update(a); window.APP_DONE = true; }
