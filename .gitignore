@@ -6,3 +6,6 @@ node_modules/
 *.npz
 __pycache__/
 *.png
+# the per-target graphs and features are part of the site
+!site/targets/**/*.onnx.gz
+!site/targets/**/*.bin.gz
