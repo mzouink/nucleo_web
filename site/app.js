@@ -1,3 +1,4 @@
+import { fit, apply, tmScore, lddtPairs, lddt } from "./metrics.js";
 // Nucleo in the browser: trunk recycle, diffusion step and confidence as three ONNX graphs, driven from this page.
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -39,6 +40,7 @@ function heatmap(canvas, n, value, label) {
 function lineChart(el, pts, o = {}) {
   const W = o.w || 300, H = o.h || 150, m = { l: 38, r: 10, t: 8, b: 26 };
   const xs = pts.map(p => p.x), ys = pts.map(p => p.y).filter(Number.isFinite);
+  if (o.ref) ys.push(o.ref.y);
   let y0 = o.ymin ?? Math.min(...ys, 0), y1 = o.ymax ?? Math.max(...ys, 1e-9) * 1.08;
   if (!(y1 > y0)) y1 = y0 + 1;
   const x0 = Math.min(...xs, o.xmin ?? Infinity), x1 = Math.max(...xs, x0 + 1);
@@ -49,12 +51,13 @@ function lineChart(el, pts, o = {}) {
   for (let k = 0; k <= nd; k++) { const v = y0 + (y1 - y0) * k / nd; s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e6e6e6"/><text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${fmt(v)}</text>`; }
   s += `<text x="${m.l}" y="${H - 6}">${o.x0label ?? x0}</text><text x="${W - m.r}" y="${H - 6}" text-anchor="end">${o.xlabel ? o.xlabel + " " : ""}${x1}</text>`;
   const ok = pts.filter(p => Number.isFinite(p.y));
+  if (o.ref) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(o.ref.y)}" y2="${Y(o.ref.y)}" stroke="#6b6b6b" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${m.l + 4}" y="${Y(o.ref.y) - 5}">${o.ref.label}</text>`;
   if (ok.length > 1) s += `<polyline fill="none" stroke="#1d6b62" stroke-width="2" stroke-linejoin="round" points="${ok.map(p => X(p.x).toFixed(1) + "," + Y(p.y).toFixed(1)).join(" ")}"/>`;
   if (ok.length <= 40) for (const p of ok) s += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="4" fill="#1d6b62" stroke="#fff" stroke-width="2"/>`;
   ok.forEach((p, i) => { s += `<circle class="hit" data-i="${i}" cx="${X(p.x)}" cy="${Y(p.y)}" r="${ok.length <= 40 ? 11 : 4}" fill="transparent"/>`; });
   el.innerHTML = s + "</svg>";
   el.querySelectorAll(".hit").forEach(c => { const p = ok[+c.dataset.i]; c.onmousemove = e => showTip(e, p.label || `${p.x}: ${fmt(p.y)}`); c.onmouseleave = hideTip; });
-  if (!ok.length) el.innerHTML = `<svg class="chart" width="${W}" height="${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle">no data yet</text></svg>`;
+  if (!ok.length && !o.ref) el.innerHTML = `<svg class="chart" width="${W}" height="${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle">no data yet</text></svg>`;
 }
 
 // seeded gaussian RNG (mulberry32 + Box-Muller)
@@ -175,7 +178,18 @@ const c1 = target.atoms.map((a, i) => (a[0] === "C1'" ? i : -1)).filter(i => i >
 const ref = Float32Array.from(target.ref_coords);
 $("seq").textContent = `${target.name} · ${N} nt · ${A} atoms\n${target.sequence}`;
 $("seq").style.whiteSpace = "pre-wrap";
-$("t-plddt-s").textContent = `reference ${target.ref_plddt}`;
+$("t-plddt-s").textContent = `PyTorch Nucleo ${target.ref_plddt}`;
+// experimental structure: gt[k] pairs with model atom gtIdx[k]
+const gtIdx = target.gt_idx, gt = Float32Array.from(target.gt_coords), gtPairs = lddtPairs(gt, target.gt_res);
+const gtC1 = gtIdx.map((i, k) => (target.atoms[i][0] === "C1'" ? k : -1)).filter(k => k >= 0);
+const pick = (X, ks) => { const o = new Float32Array(3 * ks.length); ks.forEach((k, j) => o.set(X.subarray(3 * k, 3 * k + 3), 3 * j)); return o; };
+const gtC1xyz = pick(gt, gtC1);
+const onGt = x => pick(x, gtIdx);   // model coordinates in the experimental structure's atom order
+const all = n => Array.from({ length: n }, (_, i) => i);
+// the experimental structure placed on the PyTorch reference (C1' fit), so every structure is drawn in one frame
+const gtInRefFrame = apply(fit(gtC1xyz, pick(onGt(ref), gtC1), all(gtC1.length)), gt);
+function scoreVsExperiment(x) { const P = onGt(x); return { tm: tmScore(pick(P, gtC1), gtC1xyz, gtC1.length).tm, lddt: lddt(P, gtPairs) }; }
+$("t-tm-s").textContent = `PyTorch Nucleo ${target.ref_tm.toFixed(2)}`; $("t-lddt-s").textContent = `PyTorch Nucleo ${target.ref_lddt.toFixed(2)}`;
 
 const statOf = t => {
   if (!t) return "";
@@ -236,18 +250,20 @@ const feed = (g, st) => Object.fromEntries(man.graphs[g].inputs.map(n => [n, st[
 // ---------- viewer ----------
 const viewer = $3Dmol.createViewer("viewer", { backgroundColor: "white" });
 let firstView = true, resPlddt = null;
-function pdbOf(x) {
+function pdbOf(x, idx) {
   const L = [];
-  for (let i = 0; i < A; i++) {
-    const [name, res, num, ch, el] = target.atoms[i];
+  for (let k = 0; k < x.length / 3; k++) {
+    const i = idx ? idx[k] : k, [name, res, num, ch, el] = target.atoms[i];
     const nm = name.length >= 4 ? name : " " + name.padEnd(3);
-    L.push(`ATOM  ${String(i + 1).padStart(5)} ${nm} ${res.padStart(3)} ${ch[0]}${String(num).padStart(4)}    ${x[3 * i].toFixed(3).padStart(8)}${x[3 * i + 1].toFixed(3).padStart(8)}${x[3 * i + 2].toFixed(3).padStart(8)}  1.00  0.00          ${el.padStart(2)}`);
+    L.push(`ATOM  ${String(i + 1).padStart(5)} ${nm} ${res.padStart(3)} ${ch[0]}${String(num).padStart(4)}    ${x[3 * k].toFixed(3).padStart(8)}${x[3 * k + 1].toFixed(3).padStart(8)}${x[3 * k + 2].toFixed(3).padStart(8)}  1.00  0.00          ${el.padStart(2)}`);
   }
   return L.join("\n") + "\nEND\n";
 }
 function show(x) {
   viewer.removeAllModels();
-  if ($("showref").checked) viewer.addModel(pdbOf(ref), "pdb").setStyle({}, { cartoon: { color: "#c9c9c9", opacity: 0.6 } });
+  const ov = $("overlay").value;
+  if (ov !== "none") viewer.addModel(ov === "exp" ? pdbOf(gtInRefFrame, gtIdx) : pdbOf(ref), "pdb").setStyle({}, { cartoon: { color: "#c9c9c9", opacity: 0.6 } });
+  $("lg-ov").style.display = ov === "none" ? "none" : ""; $("lg-ov-t").textContent = ov === "exp" ? "experimental structure" : "PyTorch Nucleo";
   const colorfunc = a => (resPlddt ? rampCss((resPlddt[a.resi - 1] - 50) / 50) : "#1d6b62");
   viewer.addModel(pdbOf(x), "pdb").setStyle({}, { cartoon: { colorfunc }, stick: { radius: 0.13, colorfunc } });
   if (firstView) { viewer.zoomTo(); firstView = false; }
@@ -331,15 +347,18 @@ async function confidence() {
   heatmap($("hm-pae"), N, i => 1 - pae[i] / 30, (i, j) => `aligned on ${i + 1}, error at ${j + 1}: ${pae[i * N + j].toFixed(1)} Å`);
   $("v-ttl").textContent = `Structure · ${S.recycles} recycle${S.recycles > 1 ? "s" : ""}, ${S.steps} steps · coloured by pLDDT`;
   show(S.aligned);
-  return { dt, plddt: mean, rmsd: sp.rmsd };
+  return { dt, plddt: mean, rmsd: sp.rmsd, ...scoreVsExperiment(S.x) };
 }
 
 function renderHistory() {
-  $("hist").tBodies[0].innerHTML = S.hist.map((h, i) => `<tr><td>${i + 1}</td><td>${h.action}</td><td>${h.recycles}</td><td>${h.steps}</td><td>${h.plddt.toFixed(1)}</td><td>${h.rmsd.toFixed(2)}</td><td>${h.time.toFixed(1)}</td></tr>`).join("");
+  $("hist").tBodies[0].innerHTML = S.hist.map((h, i) => `<tr><td>${i + 1}</td><td>${h.action}</td><td>${h.recycles}</td><td>${h.steps}</td><td>${h.plddt.toFixed(1)}</td><td>${h.tm.toFixed(3)}</td><td>${h.lddt.toFixed(3)}</td><td>${h.rmsd.toFixed(2)}</td><td>${h.time.toFixed(1)}</td></tr>`).join("");
   const lab = (h, i, v) => `#${i + 1} ${h.action} (${h.recycles} rec, ${h.steps} steps): ${v}`;
   lineChart($("ch-plddt"), S.hist.map((h, i) => ({ x: i + 1, y: h.plddt, label: lab(h, i, h.plddt.toFixed(1)) })), { ymin: 0, ymax: 100, div: 4, xlabel: "update", xmin: 1, fmt: v => v.toFixed(0) });
   lineChart($("ch-rmsd"), S.hist.map((h, i) => ({ x: i + 1, y: h.rmsd, label: lab(h, i, h.rmsd.toFixed(2) + " Å") })), { ymin: 0, xlabel: "update", xmin: 1 });
+  const vsExp = (id, key, refY) => lineChart($(id), S.hist.map((h, i) => ({ x: i + 1, y: h[key], label: lab(h, i, h[key].toFixed(3)) })), { ymin: 0, ymax: 1, div: 4, xlabel: "update", xmin: 1, x0label: 1, ref: { y: refY, label: `PyTorch Nucleo ${refY.toFixed(2)}` } });
+  vsExp("ch-tm", "tm", target.ref_tm); vsExp("ch-lddt", "lddt", target.ref_lddt);
   const h = S.hist[S.hist.length - 1];
+  $("t-tm").textContent = h ? h.tm.toFixed(2) : "–"; $("t-lddt").textContent = h ? h.lddt.toFixed(2) : "–";
   $("t-rec").textContent = S.recycles; $("t-step").textContent = S.recycles ? S.steps : "–";
   $("t-plddt").textContent = h ? h.plddt.toFixed(1) : "–"; $("t-rmsd").textContent = h ? h.rmsd.toFixed(2) : "–";
   $("t-time").textContent = h ? h.time.toFixed(1) + " s" : "–"; $("t-time-s").textContent = h ? h.split : " ";
@@ -357,7 +376,7 @@ async function update(action) {
     if (action === "trunkonly") { await trunkOnce(); busy = false; setButtons(); return; }
     if (action !== "steps") tT = await trunkOnce(); else S.steps += STEP_INC;
     const tD = await diffuse(), c = await confidence();
-    S.hist.push({ action: action === "run" ? "run" : action === "recycle" ? "+1 recycle" : `+${STEP_INC} steps`, recycles: S.recycles, steps: S.steps, plddt: c.plddt, rmsd: c.rmsd, time: now() - t0, split: `trunk ${tT.toFixed(1)} · diffusion ${tD.toFixed(1)} · confidence ${c.dt.toFixed(1)}` });
+    S.hist.push({ action: action === "run" ? "run" : action === "recycle" ? "+1 recycle" : `+${STEP_INC} steps`, recycles: S.recycles, steps: S.steps, plddt: c.plddt, rmsd: c.rmsd, tm: c.tm, lddt: c.lddt, time: now() - t0, split: `trunk ${tT.toFixed(1)} · diffusion ${tD.toFixed(1)} · confidence ${c.dt.toFixed(1)}` });
     renderHistory(); status(`Done: ${S.recycles} recycle${S.recycles > 1 ? "s" : ""}, ${S.steps} diffusion steps.`, 1);
   } catch (e) {
     console.error(e); window.APP_ERROR = String(e && e.stack || e); failed = true;
@@ -369,10 +388,11 @@ $("b-run").onclick = () => update("run");
 $("b-rec").onclick = () => update("recycle");
 $("b-step").onclick = () => update("steps");
 $("b-reset").onclick = () => { resetState(); firstView = true; show(ref); renderHistory(); ["tm-trunk", "tm-diff", "tm-conf"].forEach(i => { $(i).textContent = ""; }); ["trunk", "diffusion", "confidence"].forEach(g => renderIO(g)); lineChart($("ch-dz"), []); lineChart($("ch-traj"), []); status("Reset. Ready."); setButtons(); };
-$("showref").onchange = () => show(S.aligned || ref);
+$("overlay").onchange = () => show(S.aligned || ref);
 $("b-run").textContent = `Run (1 recycle, ${START_STEPS} steps)`;
 ["ch-dz", "ch-traj", "ch-plddt", "ch-rmsd"].forEach(i => lineChart($(i), []));
-$("note").textContent = `This demo is fixed to one target (${target.name}): the exported graphs have this target's shapes. One structure is sampled per update, from the same seed, so changes come from the settings and not from the noise. "+1 trunk recycle" continues the trunk from its current state and then re-runs diffusion and confidence. "+${STEP_INC} diffusion steps" re-runs the sampler from noise with a longer schedule, because a denoising schedule cannot be extended once it has finished. The reference is the top-ranked structure of a ${target.ref_label}; RMSD is over C1′ atoms after superposition.`;
+renderHistory();
+$("note").textContent = `This demo is fixed to one target (${target.name}): the exported graphs have this target's shapes. One structure is sampled per update, from the same seed, so changes come from the settings and not from the noise. "+1 trunk recycle" continues the trunk from its current state and then re-runs diffusion and confidence. "+${STEP_INC} diffusion steps" re-runs the sampler from noise with a longer schedule, because a denoising schedule cannot be extended once it has finished. "PyTorch Nucleo" is the top-ranked structure of a ${target.ref_label}; RMSD is to that structure, over C1′ atoms after superposition. TM-score and lDDT are measured against the ${target.gt_label}, which lacks the first nucleotide: TM-score over C1′ atoms, residue for residue, normalised by its ${gtC1.length} nucleotides; lDDT over all atoms (15 Å radius, no stereochemistry check), so it can read slightly higher than the benchmark's checked lDDT. The dashed line is the PyTorch Nucleo structure scored the same way.`;
 status("Ready. Press Run.", 0); setButtons();
 window.APP = { S, update, EP, FP };
 

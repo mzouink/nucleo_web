@@ -39,7 +39,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .controls input[type=number] { width: 74px; font: 12.5px var(--font-mono); padding: 5px 6px; border: 1px solid var(--line-strong); border-radius: 4px; }
 #status { font-size: 13px; color: var(--ink-2); min-height: 22px; margin: 4px 0 2px; }
 #bar { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; margin-bottom: 16px; } #bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
-.tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 0 0 18px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 18px; }
 .tile { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
 .tile .k { font-size: 11.5px; color: var(--muted); } .tile .v { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; } .tile .s { font-size: 11.5px; color: var(--muted); }
 .card { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 16px; }
@@ -86,7 +86,7 @@ table.hist { border-collapse: collapse; font-size: 12.5px; font-variant-numeric:
     <button id="b-step" disabled>+10 diffusion steps</button>
     <button id="b-reset" disabled>Reset</button>
     <label>seed <input type="number" id="seed" value="101"></label>
-    <label><input type="checkbox" id="showref" checked> show reference</label>
+    <label>overlay <select id="overlay"><option value="exp">experimental structure</option><option value="ref">PyTorch Nucleo</option><option value="none">none</option></select></label>
   </div>
   <div id="status">Loading…</div>
   <div id="bar"><i></i></div>
@@ -94,8 +94,10 @@ table.hist { border-collapse: collapse; font-size: 12.5px; font-variant-numeric:
   <div class="tiles">
     <div class="tile"><div class="k">Trunk recycles</div><div class="v" id="t-rec">0</div><div class="s">full model: 10</div></div>
     <div class="tile"><div class="k">Diffusion steps</div><div class="v" id="t-step">–</div><div class="s">full model: 200</div></div>
-    <div class="tile"><div class="k">Mean pLDDT</div><div class="v" id="t-plddt">–</div><div class="s" id="t-plddt-s">reference –</div></div>
-    <div class="tile"><div class="k">RMSD to reference (C1′)</div><div class="v" id="t-rmsd">–</div><div class="s">Å, after superposition</div></div>
+    <div class="tile"><div class="k">Mean pLDDT</div><div class="v" id="t-plddt">–</div><div class="s" id="t-plddt-s">PyTorch Nucleo –</div></div>
+    <div class="tile"><div class="k">TM-score vs experiment</div><div class="v" id="t-tm">–</div><div class="s" id="t-tm-s">PyTorch Nucleo –</div></div>
+    <div class="tile"><div class="k">lDDT vs experiment</div><div class="v" id="t-lddt">–</div><div class="s" id="t-lddt-s">PyTorch Nucleo –</div></div>
+    <div class="tile"><div class="k">RMSD to PyTorch Nucleo (C1′)</div><div class="v" id="t-rmsd">–</div><div class="s">Å, after superposition</div></div>
     <div class="tile"><div class="k">Last update took</div><div class="v" id="t-time">–</div><div class="s" id="t-time-s">&nbsp;</div></div>
   </div>
 
@@ -119,9 +121,9 @@ table.hist { border-collapse: collapse; font-size: 12.5px; font-variant-numeric:
       <div class="io" id="io-diffusion"></div>
       <div class="viz">
         <div class="fig"><div class="ttl" id="v-ttl">Structure</div><div id="viewer"></div>
-          <div class="legend"><span><i style="background:#0f4a43"></i>prediction, darker = higher pLDDT</span><span><i style="background:#c9c9c9"></i>reference</span></div>
+          <div class="legend"><span><i style="background:#0f4a43"></i>prediction, darker = higher pLDDT</span><span id="lg-ov"><i style="background:#c9c9c9"></i><span id="lg-ov-t">experimental structure</span></span></div>
           <div class="ramp"><span>pLDDT 50</span><i id="ramp-p"></i><span>100</span></div></div>
-        <div class="fig"><div class="ttl">Denoised estimate vs reference, by step</div><div id="ch-traj"></div>
+        <div class="fig"><div class="ttl">Denoised estimate vs PyTorch Nucleo, by step</div><div id="ch-traj"></div>
           <div class="cap">C1′ RMSD of the network's clean-structure estimate at each denoising step of the current run.</div></div>
       </div>
     </div>
@@ -145,8 +147,10 @@ table.hist { border-collapse: collapse; font-size: 12.5px; font-variant-numeric:
     <h2><span class="n">4</span> History</h2>
     <div class="viz">
       <div class="fig"><div class="ttl">Mean pLDDT by update</div><div id="ch-plddt"></div></div>
-      <div class="fig"><div class="ttl">RMSD to reference by update (Å)</div><div id="ch-rmsd"></div></div>
-      <div class="fig"><table class="hist" id="hist"><thead><tr><th>#</th><th>action</th><th>recycles</th><th>steps</th><th>pLDDT</th><th>RMSD Å</th><th>time s</th></tr></thead><tbody></tbody></table></div>
+      <div class="fig"><div class="ttl">TM-score vs experimental structure, by update</div><div id="ch-tm"></div></div>
+      <div class="fig"><div class="ttl">lDDT vs experimental structure, by update</div><div id="ch-lddt"></div></div>
+      <div class="fig"><div class="ttl">RMSD to PyTorch Nucleo by update (Å)</div><div id="ch-rmsd"></div></div>
+      <div class="fig"><table class="hist" id="hist"><thead><tr><th>#</th><th>action</th><th>recycles</th><th>steps</th><th>pLDDT</th><th>TM</th><th>lDDT</th><th>RMSD Å</th><th>time s</th></tr></thead><tbody></tbody></table></div>
     </div>
   </section>
 
